@@ -19,6 +19,19 @@ namespace Cal
 
 	Rgb ColorOf(int a_color);
 
+	// what the mouse can point at (Image::targets)
+	enum Target
+	{
+		kTargetDate = 100,      // + day of the month
+		kTargetItem = 1000,     // + appointment of the day
+		kTargetIcon = 200,      // + Icon
+		kTargetRow = 300,       // + row of the form
+		kTargetLess = 400,      // + row: its arrows
+		kTargetMore = 500,
+		kTargetButton = 600,    // + button of the form
+		kTargetKey = 5000,      // + row * 100 + column of the keyboard on the screen
+	};
+
 	struct MonthScene
 	{
 		std::string                      title, clock, date;  // "Kalender", "14:30", "12. Mai 2330  Montag"
@@ -51,6 +64,7 @@ namespace Cal
 		int         color = -1;                 // a colour dot instead of the value
 		std::size_t partAt = 0, partLen = 0;    // the part Left / Right change, underlined
 		bool        typing = false, tall = false;
+		bool        arrows = true;  // the hint is a pair of arrows
 		std::size_t cursor = 0;
 	};
 

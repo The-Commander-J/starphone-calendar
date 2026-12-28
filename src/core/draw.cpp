@@ -61,6 +61,7 @@ namespace Cal
 				x -= kw + int(pf * 0.4f);
 				c.Frame(x, by, kw, boxH, 2, kInk);
 				c.Text(x + int(pf * 0.4f), by + int(pf * 0.28f), it->first, pf * 0.85f, kInk);
+				PhoneMouse::AddPrompt(c.Targets(), it->first, x, by, kw, kw + int(pf * 0.4f) + c.TextWidth(it->second, pf), boxH);
 				x -= int(pf * 1.1f);
 			}
 		}
@@ -166,6 +167,7 @@ namespace Cal
 				const int x = pad + (slot % 7) * cellW, cy = y + (slot / 7) * cellH;
 				const int bx = x + int(float(cellW) * 0.08f), bw2 = cellW - int(float(cellW) * 0.16f);
 				if (d == v.today) c.Fill(bx, cy - boxTop, bw2, boxH, kInk);
+				c.Target(kTargetDate + d, x, cy - boxTop, cellW, cellH);
 				if (d == v.cursor) c.Frame(bx, cy - boxTop, bw2, boxH, std::max(2, int(cf * 0.13f)), kGold);
 				const auto& marks = v.marks[std::size_t(d)];
 				// a day with dots: the number a little higher, the dots below it
@@ -182,6 +184,7 @@ namespace Cal
 		{
 			c.Fill(0, 0, g.W, g.H, { 0, 0, 0 }, 0.6f);
 			c.Fill(0, g.promptTop - 1, g.W, g.H - g.promptTop + 1, kBgBottom);
+			c.Targets().Clear();  // the month below is out of reach
 			const float r = 9.0f * g.u;
 			const int   t = std::max(2, g.P(2)), top = g.P(6);
 			Round(c, g.winX, a_y, g.winW, a_h, r, kGold);
@@ -257,6 +260,7 @@ namespace Cal
 			for (int i = top; i <= last && i < n; ++i) {
 				const auto& it = v.items[std::size_t(i)];
 				const int   h = height(i);
+				c.Target(kTargetItem + i, x, y, w, h + gap);
 				c.Fill(x, y, w, h, i == v.sel ? kFieldSel : kField);
 				c.Fill(x, y, g.P(5), h, ColorOf(it.color));
 				const int tw = c.TextWidth(it.time, tf);
@@ -284,6 +288,7 @@ namespace Cal
 			for (int i = 0; i < 3; ++i) {
 				const int  bx = x + i * (bw + g.P(10));
 				const bool enabled = i == 0 || n > 0, on = enabled && i == v.button;
+				if (enabled) c.Target(kTargetIcon + i, bx, by, bw, bh);
 				if (on) c.Fill(bx, by, bw, bh, kInk);
 				else c.Frame(bx, by, bw, bh, std::max(1, g.P(2)), enabled ? kLine : kButton);
 				const Rgb col = !enabled ? Rgb{ 74, 82, 92 } : i == int(Icon::kDelete) ? (on ? Rgb{ 190, 40, 28 } : kRed) : on ? kDark : kInk;
@@ -310,10 +315,17 @@ namespace Cal
 				const bool  on = i == v.sel;
 				c.Fill(x, y, w, h, on ? kFieldSel : kField);
 				c.Text(x + g.P(12), ty, r.label, f, kDim);
+				c.Target(kTargetRow + i, x, y, w, h + gap);
 				const int vx = x + g.P(12) + labelW;
 				const int hw = r.hint.empty() ? 0 : c.TextWidth(r.hint, f * 0.92f);
 				const int vw = x + w - g.P(12) - vx - (hw ? hw + g.P(10) : 0);
-				if (hw) c.Text(x + w - g.P(12) - hw, ty, r.hint, f * 0.92f, on ? kInk : kDim);
+				if (hw) {
+					// the arrows; a hint without them is one value to take
+					const int ax = x + w - g.P(12) - hw - g.P(10), aw = x + w - ax, less = r.arrows ? aw / 2 : 0;
+					c.Text(x + w - g.P(12) - hw, ty, r.hint, f * 0.92f, on ? kInk : kDim);
+					c.Target(kTargetLess + i, ax, y, less, h + gap);
+					c.Target(kTargetMore + i, ax + less, y, aw - less, h + gap);
+				}
 				if (r.color >= 0) {
 					Dot(c, float(vx + g.P(8)), float(y) + float(h) / 2, 7.5f * g.u, ColorOf(r.color));
 				} else if (r.tall) {
@@ -345,6 +357,7 @@ namespace Cal
 			for (int i = 0; i < nb; ++i) {
 				const int  bw = (w - (nb - 1) * g.P(10)) / nb, bx = x + i * (bw + g.P(10)), bh = g.P(36), by = y + g.P(6);
 				const bool on = v.sel == int(v.rows.size()) && i == v.button;
+				c.Target(kTargetButton + i, bx, by, bw, bh);
 				if (on) c.Fill(bx, by, bw, bh, kInk);
 				else c.Frame(bx, by, bw, bh, std::max(1, g.P(2)), kLine);
 				c.TextCentered(bx + bw / 2, by + (bh - int(f * 1.15f)) / 2, v.buttons[std::size_t(i)], f, on ? kDark : kInk);
@@ -385,6 +398,7 @@ namespace Cal
 					const bool sel = r == v.keyboard.Row() && k == v.keyboard.Col();
 					const bool lit = key.kind == Key::kShift && v.keyboard.CurrentLayer() == Keyboard::kUpper;
 					c.Fill(kx, y, bw, kh, sel ? kInk : lit ? Rgb{ 70, 84, 104 } : key.kind != Key::kChar ? kButton : kField);
+					c.Target(kTargetKey + r * 100 + k, kx, y, bw + gap, kh + gap);
 					const std::string label = key.kind == Key::kSpace ? v.space : key.kind == Key::kDone ? v.done : key.text;
 					const float       tf = (label.size() > 3 ? 15.0f : 20.0f) * g.u;
 					c.TextCentered(kx + bw / 2, y + kh / 2 - int(tf * 0.58f), label, tf, sel ? kDark : kInk);

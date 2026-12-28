@@ -241,12 +241,24 @@ namespace Cal
 			return 0;
 		case kPhone: m_phoneOut = ev.value == 1; return 0;
 		case kKeyEvent:
-			switch (m_view) {
-			case View::kMonth: return MonthKey(ev.key);
-			case View::kDay: return DayKey(ev.key);
-			case View::kForm: return FormKey(ev.key);
-			case View::kSettings: return SettingsKey(ev.key);
-			case View::kNoCharacter: return 0;
+			if (ev.click) return Click(ev.x, ev.y);
+			if (ev.mouse && ev.key == kBack && m_typing) {
+				StopTyping();
+				Show();
+				return 1;
+			}
+			return PressKey(ev.key);
+		case kPointer: {
+			const int at = Targets().At(ev.x, ev.y);
+			if (!m_shown || at == m_hover) return 0;
+			m_hover = at;
+			if (PointAt(at, false)) Show();
+			return 0;
+		}
+		case kMouse:
+			if (m_mouse != (ev.value == 1)) {
+				m_mouse = ev.value == 1;
+				if (m_shown) Show();
 			}
 			return 0;
 		case kTimer:
@@ -271,6 +283,109 @@ namespace Cal
 			return 0;
 		default: return 0;
 		}
+	}
+
+	int App::PressKey(int a_key)
+	{
+		switch (m_view) {
+		case View::kMonth: return MonthKey(a_key);
+		case View::kDay: return DayKey(a_key);
+		case View::kForm: return FormKey(a_key);
+		case View::kSettings: return SettingsKey(a_key);
+		case View::kNoCharacter: return 0;
+		}
+		return 0;
+	}
+
+	// ---- mouse ----
+
+	PhoneMouse::Targets App::Targets()
+	{
+		std::lock_guard lk(m_drawLock);
+		return m_targets;
+	}
+
+	int App::Click(float a_x, float a_y)
+	{
+		using PM = PhoneMouse::Targets;
+		const int at = Targets().At(a_x, a_y);
+		if (at == PM::kNone || at == PM::kIdle) return 0;
+		if (at == PM::kBack) {
+			m_host.PressBack();
+			return 0;
+		}
+		if (at == PM::kLeft || at == PM::kRight) return PressKey(at == PM::kLeft ? kLeft : kRight);
+		if (at == PM::kEscape || (at == PM::kEnter && m_typing && !m_osk)) {
+			// the prompts of the PC keyboard
+			if (!m_typing) return 0;
+			Typed t;
+			t.kind = at == PM::kEscape ? Typed::kEscape : Typed::kEnter;
+			OnTyped(t);
+			Show();
+			return 1;
+		}
+		if (at == PM::kEnter || PointAt(at, true)) return PressKey(kEnter);
+		Show();
+		return 1;
+	}
+
+	// As in the phone's own apps: the cursor passing over a row or a button selects it, a click takes it. The appointments
+	// of a day are only selected by a click: the buttons below act on the selected one, and the way there leads over others.
+	bool App::PointAt(int a_id, bool a_click)
+	{
+		const auto in = [&](int a_first, int a_n) { return a_id >= a_first && a_id < a_first + a_n; };
+		switch (m_view) {
+		case View::kMonth:
+			if (!in(kTargetDate + 1, DaysIn(m_cur.y, m_cur.m0)) || (!a_click && m_cur.d == a_id - kTargetDate)) return false;
+			m_cur.d = a_id - kTargetDate;
+			return true;
+		case View::kDay: {
+			const int n = int(OfDay(m_cur).size());
+			if (in(kTargetItem, n)) {
+				if (!a_click) return false;
+				if (m_daySel == a_id - kTargetItem) {
+					m_button = int(Icon::kEdit);
+					return true;
+				}
+				m_daySel = a_id - kTargetItem;
+				return false;
+			}
+			if (!in(kTargetIcon, n ? 3 : 1)) return false;
+			m_button = a_id - kTargetIcon;
+			return true;
+		}
+		case View::kForm:
+			if (m_typing && m_osk) {
+				if (!in(kTargetKey, 1000)) return false;
+				m_kbd.Select((a_id - kTargetKey) / 100, (a_id - kTargetKey) % 100);
+				return true;
+			}
+			if (m_typing) {
+				// writing goes on until something else is clicked
+				if (!a_click || a_id < kTargetRow || a_id == kTargetRow + m_row) return false;
+				StopTyping();
+			}
+			if (in(kTargetButton, 2)) {
+				m_row = kButtons;
+				m_formButton = a_id - kTargetButton;
+				return true;
+			}
+			break;
+		case View::kSettings: break;
+		case View::kNoCharacter: return false;
+		}
+		const bool less = in(kTargetLess, kButtons), more = in(kTargetMore, kButtons);
+		if (!less && !more && !in(kTargetRow, kButtons)) return false;
+		const int row = (a_id - kTargetRow) % 100;
+		if (m_view == View::kSettings) {
+			m_settingsSel = std::min(row, kSettingRows - 1);
+			if (a_click && less) SettingsKey(kLeft);
+			return !(a_click && less);
+		}
+		if (m_row != row) m_row = row, m_part = 0;
+		if (!a_click || (!less && !more)) return true;
+		Change(less ? -1 : 1);
+		return false;
 	}
 
 	// ---- month ----
@@ -775,7 +890,7 @@ namespace Cal
 			if (m_edit.end >= 0) row(kEnd).partAt = m_part ? 3 : 0, row(kEnd).partLen = 2;
 			row(kPlace) = { .label = T("Ort", "Place"), .value = m_place.text };
 			if (m_row == kPlace && !m_typing)
-				if (const auto here = Here(); !here.empty() && here != m_place.text) row(kPlace).hint = "\xE2\x80\xBA " + T("Hier: ", "Here: ") + Shorten(here, 18);
+				if (const auto here = Here(); !here.empty() && here != m_place.text) row(kPlace).hint = "\xE2\x80\xBA " + T("Hier: ", "Here: ") + Shorten(here, 18), row(kPlace).arrows = false;
 			row(kRemind) = { .label = T("Erinnerung", "Reminder"), .value = ReminderName(m_edit.remind, de), .hint = kAngles };
 			row(kColor) = { .label = T("Farbe", "Colour"), .hint = kAngles, .color = m_edit.color };
 			row(kNotes) = { .label = T("Beschreibung", "Description"), .value = m_notes.text, .tall = true };
@@ -827,6 +942,8 @@ namespace Cal
 		h = std::clamp(h, 64, 2048);
 		Scene s;
 		Fill(s);
+		// Enter on the PC keyboard stays Enter while it writes
+		for (auto& [key, label] : s.prompts) key = PhoneMouse::PromptName(key, m_mouse && !(m_typing && !m_osk), German());
 		if (m_today.Valid()) m_drawnMinute = Minutes(m_today, m_minute);
 
 		// drawn on the worker; a newer scene replaces one that has not started yet
@@ -850,6 +967,8 @@ namespace Cal
 				}
 				const Image img = f();
 				m_host.SetImage("screen", &img);
+				std::lock_guard lk(m_drawLock);
+				m_targets = img.targets;
 			}
 		});
 	}

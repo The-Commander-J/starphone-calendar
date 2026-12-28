@@ -12,6 +12,7 @@
 #include "core/app.h"
 #include "core/util.h"
 #include "win/input.h"
+#include "win/phonemouse.h"
 #include "win/phone.h"
 
 #include <algorithm>
@@ -206,6 +207,8 @@ namespace
 
 		void Log(const std::string& a_text) override { REX::INFO("{}", a_text); }
 
+		void PressBack() override { PhoneMouse::Back(); }
+
 		bool Capture(bool a_on) override
 		{
 			BlockGame(a_on);
@@ -266,6 +269,19 @@ namespace
 	PhoneHost*  g_host = nullptr;
 	Cal::App* g_calendar = nullptr;
 
+	// whether the prompts name the mouse buttons or the keys (g_lock held)
+	void TellMouse()
+	{
+		static bool told = false;
+		const bool  mouse = PhoneMouse::Prompts();
+		if (mouse == told) return;
+		told = mouse;
+		Cal::Event ev;
+		ev.type = Cal::kMouse;
+		ev.value = mouse ? 1 : 0;
+		g_calendar->OnEvent(ev);
+	}
+
 	int32_t OnEvent(void*, const StarPhoneEvent* a_ev)
 	{
 		if (!a_ev || !g_calendar) return 0;
@@ -275,8 +291,30 @@ namespace
 		ev.key = a_ev->key;
 		ev.value = a_ev->value;
 		if (a_ev->size >= offsetof(StarPhoneEvent, text) + sizeof(const char*) && a_ev->text) ev.text = a_ev->text;
+		if (ev.type == Cal::kPhone && ev.value == 1) PhoneMouse::PhoneOut();
+		else if (ev.type == Cal::kOpen) PhoneMouse::Opened(kPhoneIni);
+		else if (ev.type == Cal::kClose) PhoneMouse::Closed();
+		else if (ev.type == Cal::kKeyEvent) {
+			const auto cause = PhoneMouse::KeyCause(ev.key == Cal::kEnter, ev.x, ev.y);
+			ev.mouse = cause != PhoneMouse::Cause::kKeys;
+			ev.click = cause == PhoneMouse::Cause::kClick;
+		}
 		std::lock_guard lk(g_lock);
+		TellMouse();
 		return g_calendar->OnEvent(ev);
+	}
+
+	// once a frame, on the game thread: where the phone's cursor is on the page
+	void OnFrame()
+	{
+		PhoneMouse::Frame();
+		if (!g_api->IsShown(g_app)) return;
+		Cal::Event ev;
+		ev.type = Cal::kPointer;
+		const bool      moved = PhoneMouse::Moved(ev.x, ev.y);
+		std::lock_guard lk(g_lock);
+		TellMouse();
+		if (moved) g_calendar->OnEvent(ev);
 	}
 
 	// a save stores the input layers: ours must not be saved with the controls off; a load leaves write mode
@@ -356,9 +394,13 @@ namespace
 		Phone::TakeTile("calendar", Cal::kAppId, [](const std::string& a) { REX::INFO("{}", a); });
 
 		g_host = new PhoneHost();  // lives as long as the game
-		std::lock_guard lk(g_lock);
-		g_calendar = new Cal::App(*g_host);
-		g_calendar->Start();
+		{
+			std::lock_guard lk(g_lock);
+			g_calendar = new Cal::App(*g_host);
+			g_calendar->Start();
+		}
+		PhoneMouse::Install([](const std::string& a) { REX::INFO("{}", a); });
+		if (const auto* tasks = SFSE::GetTaskInterface()) tasks->AddPermanentTask(OnFrame);
 	}
 }
 

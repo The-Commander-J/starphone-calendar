@@ -3,7 +3,7 @@
 includes("lib/commonlibsf")
 
 set_project("StarPhoneCalendar")
-set_version("0.1.0")
+set_version("0.2.0")
 set_languages("c++23")
 set_warnings("allextra")
 
@@ -22,7 +22,7 @@ target("StarPhoneCalendar")
         author = "The-Commander-J",
         description = "Calendar with appointments for StarPhone Pro Max"
     })
-    add_files("src/plugin.cpp", "src/win/input.cpp", "src/win/phone.cpp", core_files)
+    add_files("src/plugin.cpp", "src/win/input.cpp", "src/win/phonemouse.cpp", "src/win/phone.cpp", core_files)
     add_includedirs("src", "include")
     add_packages("stb", "nlohmann_json")
     add_syslinks("user32")
@@ -36,4 +36,20 @@ target("CalendarTest")
     add_files("test/calendar_test.cpp", core_files)
     add_includedirs("src")
     add_packages("stb", "nlohmann_json")
+    add_cxflags("/utf-8")
+
+-- MouseTest: src/win/phonemouse.cpp with real raw input against a stand-in for PhoneTest.dll
+target("PhoneTest")
+    set_kind("shared")
+    set_default(false)
+    add_files("test/fakephone.cpp")
+    add_syslinks("user32")
+
+target("MouseTest")
+    set_kind("binary")
+    set_default(false)
+    add_deps("PhoneTest", { inherit = false })
+    add_files("test/mouse_test.cpp", "src/win/phonemouse.cpp")
+    add_includedirs("src")
+    add_syslinks("user32")
     add_cxflags("/utf-8")

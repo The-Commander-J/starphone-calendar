@@ -89,6 +89,8 @@ namespace
 			if (auto then = j()) then();
 		}
 		void Log(const std::string&) override {}
+		void PressBack() override { ++backs; }
+		int  backs = 0;
 		void CanvasSize(int& a_w, int& a_h) override { a_w = w, a_h = h; }
 		bool Capture(bool on) override
 		{
@@ -415,6 +417,76 @@ namespace
 		Second(a);
 		CHECK(h.messages.size() == 4);
 	}
+
+	// the phone's cursor over a target, and a click there; false: it is not on the page
+	bool Point(App& a, int a_target, bool a_click)
+	{
+		Event e;
+		if (!a.Targets().Middle(a_target, e.x, e.y)) return false;
+		e.type = kPointer;
+		a.OnEvent(e);
+		if (!a_click) return true;
+		if (!a.Targets().Middle(a_target, e.x, e.y)) return false;
+		e.type = kKeyEvent;
+		e.key = kEnter;
+		e.mouse = e.click = true;
+		a.OnEvent(e);
+		return true;
+	}
+
+	void TestMouse()
+	{
+		using PM = PhoneMouse::Targets;
+		FakeHost h;
+		App      a(h);
+		a.Start();
+		a.OnEvent({ kOpen, "", 0, 0, "" });
+		a.OnEvent({ kMouse, "", 0, 1, "" });
+		CHECK(Point(a, kTargetDate + 20, false) && a.Cursor().d == 20 && a.CurrentView() == App::View::kMonth);
+		Save(h, "mouse_1_month.png");
+		CHECK(Point(a, kTargetDate + 21, true) && a.Cursor().d == 21 && a.CurrentView() == App::View::kDay);
+		CHECK(!Point(a, kTargetDate + 3, true));  // the month under the window is out of reach
+		CHECK(!Point(a, kTargetIcon + 1, true) && Point(a, kTargetIcon, true) && a.CurrentView() == App::View::kForm && a.Typing());
+		h.Type("Treffen");
+		Tick(a);
+		CHECK(Point(a, kTargetRow + App::kStart, false) && a.Typing());  // passing over does not end the writing
+		CHECK(Point(a, PM::kEnter, true) && !a.Typing() && a.FormRowSelected() == App::kDate);
+		const int start = a.Editing().start;
+		CHECK(Point(a, kTargetMore + App::kStart, true) && a.Editing().start == start + 60 && a.FormRowSelected() == App::kStart);
+		CHECK(Point(a, kTargetRow + App::kStart, true) && Point(a, kTargetLess + App::kStart, true) && a.Editing().start == start + 55);
+		CHECK(Point(a, kTargetRow + App::kPlace, false) && Point(a, kTargetMore + App::kPlace, true));
+		CHECK(Point(a, kTargetRow + App::kNotes, true) && a.Typing());
+		CHECK(Point(a, PM::kEscape, true) && !a.Typing());
+		CHECK(Point(a, kTargetRow + App::kTitle, true) && a.Typing() && Point(a, kTargetMore + App::kColor, true) && !a.Typing() && a.Editing().color == 1);
+		Save(h, "mouse_2_form.png");
+		CHECK(Point(a, PM::kBack, true) && h.backs == 1 && a.CurrentView() == App::View::kForm);
+		CHECK(Point(a, kTargetButton, true) && a.CurrentView() == App::View::kDay && a.Appointments().size() == 1);
+		CHECK(a.Appointments()[0].title == "Treffen" && a.Appointments()[0].place == "The Lodge, Jemison");
+		// a second one: a click selects, a click on the selected one edits it
+		CHECK(Point(a, kTargetIcon, true) && Point(a, kTargetButton, true) && a.Appointments().size() == 2);
+		const int sel = a.DaySelection(), other = 1 - sel;
+		CHECK(Point(a, kTargetItem + other, false) && a.DaySelection() == sel);
+		CHECK(Point(a, kTargetItem + other, true) && a.DaySelection() == other && a.CurrentView() == App::View::kDay);
+		CHECK(Point(a, kTargetIcon + 2, true) && h.dialogTag == "delete");
+		CHECK(Point(a, kTargetItem + other, true) && a.CurrentView() == App::View::kForm && !a.Typing());
+		// the right button ends the writing, then leaves
+		Event back{ kKeyEvent, "", kBack, 0, "" };
+		back.mouse = true;
+		CHECK(Point(a, kTargetRow, true) && a.Typing());
+		a.OnEvent(back);
+		CHECK(!a.Typing() && a.CurrentView() == App::View::kForm);
+		// the keyboard on the screen
+		h.pad = 1;
+		CHECK(Point(a, kTargetRow, true) && a.OnScreenKeyboard());
+		h.pad = 0;
+		CHECK(Point(a, kTargetKey + 101, true) && Point(a, kTargetKey + 102, true));
+		Save(h, "mouse_3_keys.png");
+		a.OnEvent(back);
+		CHECK(!a.Typing());
+		a.OnEvent({ kOpen, "settings", 0, 0, "" });
+		const auto osk = a.CurrentSettings().osk;
+		CHECK(Point(a, kTargetMore + 1, true) && a.CurrentSettings().osk == osk + 1 && Point(a, kTargetLess + 1, true) && a.CurrentSettings().osk == osk);
+	}
 }
 
 int main(int argc, char** argv)
@@ -430,6 +502,7 @@ int main(int argc, char** argv)
 	TestTile();
 	TestApp();
 	TestReminders();
+	TestMouse();
 	std::printf("%d checks, %d failed\n", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

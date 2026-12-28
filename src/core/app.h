@@ -19,11 +19,13 @@
 namespace Cal
 {
 	inline constexpr const char* kAppId = "commanderj.calendar";
-	inline constexpr const char* kVersion = "0.1.0";
+	inline constexpr const char* kVersion = "0.2.0";
 	inline constexpr int         kMaxAppointments = 950;  // the phone keeps at most 1000 values per app and character
 
 	// the phone's event numbers and keys (StarPhoneAPI.h)
-	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKeyEvent = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
+	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKeyEvent = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9,
+		kPointer = 100,  // ours: the mouse cursor is at x, y of the canvas
+		kMouse = 101 };  // ours: value 1 the mouse was used last, 0 the keys: the prompts name what is in use
 	enum KeyCode { kUp = 1, kDown = 2, kLeft = 3, kRight = 4, kEnter = 5, kBack = 6 };
 	enum Scope { kGlobal = 0, kCharacter = 1 };
 	// controller buttons (XInput masks)
@@ -36,6 +38,9 @@ namespace Cal
 		int         key = 0;
 		int         value = 0;
 		std::string text;
+		bool        mouse = false;  // kKey: from the mouse
+		bool        click = false;  // kKey, Enter: the left mouse button at x, y
+		float       x = 0, y = 0;
 	};
 
 	// a key from the PC keyboard while the app has it (write mode)
@@ -69,6 +74,7 @@ namespace Cal
 		virtual bool PreferGerman() = 0;
 		virtual void Post(Job a_job) = 0;
 		virtual void Log(const std::string& a_text) = 0;
+		virtual void PressBack() {}  // as if the right mouse button was pressed: the phone sends Back (or leaves the app)
 		virtual void CanvasSize(int& a_w, int& a_h) = 0;
 
 		// write mode: on = the PC keyboard goes to the app (TakeTyped) and the game's controls are off. Returns true if
@@ -116,6 +122,7 @@ namespace Cal
 		int                             DayButton() const { return m_button; }
 		int                             DaySelection() const { return m_daySel; }
 		const Settings&                 CurrentSettings() const { return m_settings; }
+		PhoneMouse::Targets             Targets();  // of the picture shown last
 
 	private:
 		bool        German() const;
@@ -136,6 +143,10 @@ namespace Cal
 		int  DayKey(int a_key);
 		int  FormKey(int a_key);
 		int  SettingsKey(int a_key);
+		int  PressKey(int a_key);
+		// the mouse on a target: selects it. a_click: true when Enter is still to follow
+		bool PointAt(int a_id, bool a_click);
+		int  Click(float a_x, float a_y);
 		void OpenDay(int64_t a_select = 0);
 		void StartForm(const Appointment& a_a, bool a_new);
 		void SaveForm();
@@ -190,5 +201,9 @@ namespace Cal
 		std::mutex             m_drawLock;
 		std::function<Image()> m_nextDraw;
 		bool                   m_drawQueued = false;
+
+		PhoneMouse::Targets m_targets;  // of the picture shown last (m_drawLock)
+		int                 m_hover = PhoneMouse::Targets::kNone;
+		bool                m_mouse = false;  // the prompts name the mouse buttons
 	};
 }
